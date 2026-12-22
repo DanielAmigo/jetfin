@@ -12,8 +12,12 @@ use kattri_i18n::english;
 
 const IDS_SOURCE: &str = include_str!("../src/ids.rs");
 
-fn client_src() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proofs/egui-client/src")
+fn client_srcs() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    vec![
+        root.join("../../proofs/egui-client/src"),
+        root.join("../../proofs/egui-gl-host/src"),
+    ]
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -30,7 +34,9 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn client_sources() -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
-    rust_files(&client_src(), &mut files);
+    for dir in client_srcs() {
+        rust_files(&dir, &mut files);
+    }
     files.sort();
     files
         .into_iter()
