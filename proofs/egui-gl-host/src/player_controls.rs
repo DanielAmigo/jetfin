@@ -565,7 +565,7 @@ fn draw_inner_with_skip(
 }
 
 /// The seek position under `x` on a bar spanning `rect`, for a bar ending at `seek_end`.
-fn seek_position_at(rect: egui::Rect, x: f32, seek_end: Duration) -> Option<Duration> {
+pub(crate) fn seek_position_at(rect: egui::Rect, x: f32, seek_end: Duration) -> Option<Duration> {
     let width = rect.width();
     (width > 0.0).then(|| {
         let fraction = ((x - rect.left()) / width).clamp(0.0, 1.0);
@@ -574,7 +574,7 @@ fn seek_position_at(rect: egui::Rect, x: f32, seek_end: Duration) -> Option<Dura
 }
 
 /// Fraction of the seekable timeline that `time` occupies.
-fn timeline_fraction(time: Duration, seek_end: Duration) -> f32 {
+pub(crate) fn timeline_fraction(time: Duration, seek_end: Duration) -> f32 {
     if seek_end.is_zero() {
         return 0.0;
     }
@@ -583,8 +583,7 @@ fn timeline_fraction(time: Duration, seek_end: Duration) -> f32 {
 
 /// Progress of the played position on the bar, where the seekable end is one second before the
 /// reported duration. That keeps the thumb reachable at the end of the item.
-#[cfg(test)]
-fn seek_fraction(position: Duration, duration: Option<Duration>) -> f32 {
+pub(crate) fn seek_fraction(position: Duration, duration: Option<Duration>) -> f32 {
     let Some(duration) = duration.filter(|duration| !duration.is_zero()) else {
         return 0.0;
     };

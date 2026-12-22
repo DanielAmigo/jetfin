@@ -27,7 +27,9 @@ use jellyfin_egui_client::{
     KattriApp, Palette, RestartRequest, RuntimeAbout, active_palette, ui_text,
 };
 use kattri_client_core::PlaybackPhase;
-use kattri_client_core::controls::{OsdVisibility, PlaybackSpeed};
+use kattri_client_core::controls::{
+    OsdVisibility, PlaybackSpeed, SeekRequest, format_time, seek_target, transport_repaint_after,
+};
 use kattri_client_core::deep_link::DeepLinkIntent;
 use kattri_client_core::pip::{
     PipController, PipError, PipPlacement, PipSize, PipTransition, can_show_video,
@@ -2023,6 +2025,7 @@ impl<'session> GlHost<'session> {
                     item_id,
                     playing_title.as_deref().unwrap_or("Music"),
                     controls_position,
+                    controls_duration,
                     controls_paused,
                 );
             }
@@ -3387,6 +3390,7 @@ fn show_music_transport(
     item_id: &str,
     title: &str,
     elapsed: Duration,
+    duration: Option<Duration>,
     paused: Option<bool>,
 ) {
     let palette = active_palette();
@@ -3425,7 +3429,186 @@ fn show_music_transport(
                 }
                 ui.add(egui::Label::new(egui::RichText::new(title).color(palette.text)).truncate());
             });
+            if let Some(repaint_after) = music_transport_progress(
+                ui,
+                elapsed,
+                duration,
+                paused,
+                |target| mpv.seek_absolute(target),
+            ) {
+                ui.ctx().request_repaint_after(repaint_after);
+            }
         });
+}
+
+/// Height of the music transport seek row, in points: enough to click accurately, slim enough
+/// that the bar stays compact.
+const MUSIC_TRANSPORT_ROW_HEIGHT: f32 = 14.0;
+/// Height of the visible seek track, in points.
+const MUSIC_TRANSPORT_TRACK_HEIGHT: f32 = 4.0;
+/// Smallest width the seek track may take on a narrow window, in points.
+const MUSIC_TRANSPORT_MIN_TRACK_WIDTH: f32 = 40.0;
+/// Space between the time labels and the seek track, in points.
+const MUSIC_TRANSPORT_LABEL_GAP: f32 = 8.0;
+/// Font size of the time labels, in points.
+const MUSIC_TRANSPORT_LABEL_SIZE: f32 = 11.0;
+
+/// The seek row of the music transport bar: elapsed and total time labels flanking a slim track.
+/// Clicking or dragging on the track seeks; the keyboard and the accessibility API can move by
+/// ten seconds. Returns how long until the next repaint while playback is live, or `None` when
+/// there is no known duration to seek within — the row is then not drawn at all.
+fn music_transport_progress(
+    ui: &mut egui::Ui,
+    elapsed: Duration,
+    duration: Option<Duration>,
+    paused: Option<bool>,
+    mut seek: impl FnMut(Duration),
+) -> Option<Duration> {
+    let duration = duration.filter(|duration| !duration.is_zero())?;
+    let palette = active_palette();
+    let seek_end = duration.saturating_sub(Duration::from_secs(1));
+
+    let row = ui
+        .allocate_exact_size(
+            egui::vec2(ui.available_width().max(0.0), MUSIC_TRANSPORT_ROW_HEIGHT),
+            egui::Sense::hover(),
+        )
+        .0;
+    let painter = ui.painter();
+    let font = egui::FontId::proportional(MUSIC_TRANSPORT_LABEL_SIZE);
+    let elapsed_galley =
+        painter.layout_no_wrap(format_time(elapsed.min(seek_end)), font.clone(), palette.muted);
+    let total_galley = painter.layout_no_wrap(format_time(duration), font, palette.muted);
+    let elapsed_size = elapsed_galley.size();
+    let total_size = total_galley.size();
+    let label_y = row.center().y;
+    painter.galley(
+        egui::pos2(row.left(), label_y - elapsed_size.y / 2.0),
+        elapsed_galley,
+        egui::Color32::TRANSPARENT,
+    );
+    painter.galley(
+        egui::pos2(row.right() - total_size.x, label_y - total_size.y / 2.0),
+        total_galley,
+        egui::Color32::TRANSPARENT,
+    );
+
+    let track_left = row.left() + elapsed_size.x + MUSIC_TRANSPORT_LABEL_GAP;
+    let track_width = (row.right() - total_size.x - MUSIC_TRANSPORT_LABEL_GAP - track_left)
+        .max(MUSIC_TRANSPORT_MIN_TRACK_WIDTH);
+    let hit = egui::Rect::from_min_max(
+        egui::pos2(track_left, row.top()),
+        egui::pos2(track_left + track_width, row.bottom()),
+    );
+    let response = ui.interact(
+        hit,
+        ui.make_persistent_id("music_transport_seek"),
+        egui::Sense::click_and_drag(),
+    );
+
+    let pressed = response.clicked() || response.dragged() || response.is_pointer_button_down_on();
+    let pointer_time = response
+        .interact_pointer_pos()
+        .or_else(|| response.hover_pos())
+        .and_then(|pointer| player_controls::seek_position_at(hit, pointer.x, seek_end));
+    let scrubbing = pointer_time.filter(|_| pressed);
+
+    let mut request = None;
+    if let Some(time) = scrubbing {
+        request = Some(SeekRequest::Absolute(time));
+        response.request_focus();
+    }
+    if request.is_none() && response.has_focus() {
+        let mut step = None;
+        ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                step = Some(-10);
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                step = Some(10);
+            }
+        });
+        request = step.map(SeekRequest::RelativeSeconds);
+    }
+    if request.is_none() {
+        request = ui.input(|input| {
+            if let Some(seconds) = input
+                .accesskit_action_requests(response.id, egui::accesskit::Action::SetValue)
+                .filter_map(|request| match request.data {
+                    Some(egui::accesskit::ActionData::NumericValue(seconds))
+                        if seconds.is_finite() =>
+                    {
+                        Some(seconds)
+                    }
+                    _ => None,
+                })
+                .last()
+            {
+                return Some(SeekRequest::Absolute(Duration::from_secs_f64(
+                    seconds.clamp(0.0, seek_end.as_secs_f64()),
+                )));
+            }
+            if input.has_accesskit_action_request(response.id, egui::accesskit::Action::Increment) {
+                return Some(SeekRequest::RelativeSeconds(10));
+            }
+            if input.has_accesskit_action_request(response.id, egui::accesskit::Action::Decrement)
+            {
+                return Some(SeekRequest::RelativeSeconds(-10));
+            }
+            None
+        });
+    }
+    if let Some(request) = request
+        && let Some(target) = seek_target(elapsed, Some(duration), request)
+    {
+        seek(target);
+    }
+
+    let displayed = scrubbing.unwrap_or_else(|| elapsed.min(seek_end));
+    let active = response.hovered() || response.dragged() || response.is_pointer_button_down_on();
+    let track = egui::Rect::from_center_size(
+        egui::pos2(hit.center().x, label_y),
+        egui::vec2(track_width, MUSIC_TRANSPORT_TRACK_HEIGHT),
+    );
+    let rounding = egui::CornerRadius::same((MUSIC_TRANSPORT_TRACK_HEIGHT / 2.0).round() as u8);
+    painter.rect_filled(
+        track,
+        rounding,
+        if active { palette.hover } else { palette.divider },
+    );
+    let played = match scrubbing {
+        Some(time) => player_controls::timeline_fraction(time, seek_end),
+        None => player_controls::seek_fraction(elapsed, Some(duration)),
+    };
+    if played > 0.0 {
+        let fill = egui::Rect::from_min_max(
+            track.left_top(),
+            egui::pos2(track.left() + track_width * played, track.bottom()),
+        );
+        painter.rect_filled(fill, rounding, palette.accent);
+    }
+    if response.has_focus() {
+        painter.rect_stroke(
+            hit.expand(2.0),
+            egui::CornerRadius::same(4),
+            egui::Stroke::new(1.0, palette.focus),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let seek_label = ui_text(ids::MUSIC_TRANSPORT_SEEK);
+    response.widget_info(|| {
+        egui::WidgetInfo::slider(true, displayed.as_secs_f64(), seek_label)
+    });
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(seek_end.as_secs_f64());
+        node.set_numeric_value_step(10.0);
+        node.add_action(egui::accesskit::Action::SetValue);
+        node.add_action(egui::accesskit::Action::Increment);
+        node.add_action(egui::accesskit::Action::Decrement);
+    });
+    response.on_hover_text(seek_label);
+
+    transport_repaint_after(paused)
 }
 
 /// How long before the end of an episode the Up Next card appears.
@@ -5422,10 +5605,11 @@ fn should_resume_saved_sign_in(
 #[cfg(test)]
 mod tests {
     use super::{
-        CURSOR_HIDE_AFTER, HostShortcutAction, PresentNeeds, PresentThrottle, TheaterEscapeAction,
-        active_palette, app_modifier_wheel_events, append_gamepad_navigation_events, clear_color,
-        cursor_should_hide, duration_from_seconds, fit_video_aspect_rect, frame_fingerprint,
-        has_user_activity, host_shortcut_action, label_video_surface, native_window_theme,
+        CURSOR_HIDE_AFTER, HostShortcutAction, MUSIC_TRANSPORT_TRACK_HEIGHT, PresentNeeds,
+        PresentThrottle, TheaterEscapeAction, active_palette, app_modifier_wheel_events,
+        append_gamepad_navigation_events, clear_color, cursor_should_hide, duration_from_seconds,
+        fit_video_aspect_rect, frame_fingerprint, has_user_activity, host_shortcut_action,
+        label_video_surface, music_transport_progress, native_window_theme,
         observed_volume_percent, pip_placement_from_setting, playback_shortcuts_enabled,
         player_surface_active, player_surface_active_with_quality, remembered_pip_placement,
         should_resume_saved_sign_in, should_use_theater_view, subtitle_toggle_toast,
@@ -6767,6 +6951,271 @@ mod tests {
         assert!(present.should_present(None, PresentNeeds::default()));
         // A later fingerprintable frame is still compared conservatively.
         assert!(present.should_present(Some(1), PresentNeeds::default()));
+    }
+
+    /// Runs one headless frame of the music transport seek row on `context`, collecting every
+    /// seek the row emits and the repaint delay it asks for.
+    fn music_progress_frame(
+        context: &egui::Context,
+        elapsed: Duration,
+        duration: Option<Duration>,
+        paused: Option<bool>,
+        events: Vec<Event>,
+    ) -> (egui::FullOutput, Vec<Duration>, Option<Duration>) {
+        let mut seeks = Vec::new();
+        let mut repaint = None;
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 1000.0),
+                )),
+                events,
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                repaint = music_transport_progress(ui, elapsed, duration, paused, |target| {
+                    seeks.push(target);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        (output, seeks, repaint)
+    }
+
+    fn pointer_button(pos: egui::Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// Every painted rectangle as `(rect, fill)`, recursing through nested shape groups.
+    fn music_progress_rects(output: &egui::FullOutput) -> Vec<(egui::Rect, egui::Color32)> {
+        fn collect(shapes: &[egui::Shape], out: &mut Vec<(egui::Rect, egui::Color32)>) {
+            for shape in shapes {
+                match shape {
+                    egui::Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
+                    egui::Shape::Vec(nested) => collect(nested, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut rects = Vec::new();
+        for clipped in &output.shapes {
+            collect(std::slice::from_ref(&clipped.shape), &mut rects);
+        }
+        rects
+    }
+
+    /// The seek track: the only rectangle at track height filled with the divider or hover
+    /// color. The focus ring is transparent and taller, so it never matches.
+    fn music_track_rect(output: &egui::FullOutput) -> Option<egui::Rect> {
+        let palette = active_palette();
+        music_progress_rects(output)
+            .into_iter()
+            .find(|(rect, fill)| {
+                (rect.height() - MUSIC_TRANSPORT_TRACK_HEIGHT).abs() < 0.5
+                    && (*fill == palette.divider || *fill == palette.hover)
+            })
+            .map(|(rect, _)| rect)
+    }
+
+    /// The played portion of the track, painted in the accent color at track height.
+    fn music_progress_fill_rect(output: &egui::FullOutput) -> Option<egui::Rect> {
+        let palette = active_palette();
+        music_progress_rects(output)
+            .into_iter()
+            .find(|(rect, fill)| {
+                (rect.height() - MUSIC_TRANSPORT_TRACK_HEIGHT).abs() < 0.5
+                    && *fill == palette.accent
+            })
+            .map(|(rect, _)| rect)
+    }
+
+    fn music_has_text(output: &egui::FullOutput, expected: &str) -> bool {
+        fn contains(shape: &egui::Shape, expected: &str) -> bool {
+            match shape {
+                egui::Shape::Text(text) => text.galley.job.text.contains(expected),
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| contains(shape, expected)),
+                _ => false,
+            }
+        }
+        output
+            .shapes
+            .iter()
+            .any(|clipped| contains(&clipped.shape, expected))
+    }
+
+    #[test]
+    fn music_transport_shows_elapsed_and_total_times_for_a_known_duration() {
+        let context = egui::Context::default();
+        let (output, seeks, _) = music_progress_frame(
+            &context,
+            Duration::from_secs(75),
+            Some(Duration::from_secs(200)),
+            None,
+            vec![],
+        );
+        assert!(music_has_text(&output, "1:15"), "elapsed label painted");
+        assert!(music_has_text(&output, "3:20"), "total label painted");
+        let track = music_track_rect(&output).expect("seek track painted");
+        // The played fill reaches 75s of the 199s seekable timeline.
+        let fill = music_progress_fill_rect(&output).expect("played fill painted");
+        let expected = track.width() * (75.0 / 199.0) as f32;
+        assert!(
+            (fill.width() - expected).abs() < 1.0,
+            "played fill spans {fill:?} of track {track:?}"
+        );
+        assert!(seeks.is_empty(), "no input emits no seek");
+    }
+
+    #[test]
+    fn music_transport_draws_no_seek_row_without_a_known_duration() {
+        let context = egui::Context::default();
+        for duration in [None, Some(Duration::ZERO)] {
+            let (output, seeks, repaint) = music_progress_frame(
+                &context,
+                Duration::from_secs(30),
+                duration,
+                Some(false),
+                vec![],
+            );
+            assert!(
+                music_track_rect(&output).is_none(),
+                "no seek track painted for {duration:?}"
+            );
+            assert!(
+                music_progress_fill_rect(&output).is_none(),
+                "no played fill painted for {duration:?}"
+            );
+            assert!(
+                !music_has_text(&output, "0:30"),
+                "no time labels painted for {duration:?}"
+            );
+            assert!(repaint.is_none(), "static bar needs no repaint for {duration:?}");
+            assert!(seeks.is_empty(), "no input emits no seek for {duration:?}");
+        }
+    }
+
+    #[test]
+    fn music_transport_click_seeks_to_the_clicked_fraction() {
+        let context = egui::Context::default();
+        let duration = Duration::from_secs(200);
+        let (output, _, _) = music_progress_frame(
+            &context,
+            Duration::from_secs(10),
+            Some(duration),
+            Some(false),
+            vec![],
+        );
+        let track = music_track_rect(&output).expect("seek track painted");
+        let (_, seeks, _) = music_progress_frame(
+            &context,
+            Duration::from_secs(10),
+            Some(duration),
+            Some(false),
+            vec![pointer_button(track.center(), true)],
+        );
+        assert_eq!(seeks.len(), 1, "the press frame emits exactly one seek");
+        // Halfway across the track is halfway to the 199s seekable end.
+        let expected = Duration::from_secs_f64(199.0 * 0.5);
+        assert!(
+            seeks[0].abs_diff(expected) < Duration::from_millis(5),
+            "click at the middle seeks to {seeks:?}, expected {expected:?}"
+        );
+    }
+
+    #[test]
+    fn music_transport_drag_overrides_the_displayed_position() {
+        let context = egui::Context::default();
+        let elapsed = Duration::from_secs(10);
+        let duration = Duration::from_secs(200);
+        // Static frame: the fill sits at 10s of the 199s seekable timeline.
+        let (output, _, _) = music_progress_frame(
+            &context,
+            elapsed,
+            Some(duration),
+            Some(false),
+            vec![],
+        );
+        let track = music_track_rect(&output).expect("seek track painted");
+        let static_fill = music_progress_fill_rect(&output).expect("played fill painted");
+        let static_expected = track.width() * (10.0 / 199.0) as f32;
+        assert!(
+            (static_fill.width() - static_expected).abs() < 1.0,
+            "static fill spans {static_fill:?} of track {track:?}"
+        );
+
+        // Pressing at a quarter of the track seeks there.
+        let quarter = egui::pos2(track.left() + track.width() * 0.25, track.center().y);
+        let (_, seeks, _) = music_progress_frame(
+            &context,
+            elapsed,
+            Some(duration),
+            Some(false),
+            vec![pointer_button(quarter, true)],
+        );
+        assert_eq!(seeks.len(), 1, "the press frame emits exactly one seek");
+        let quarter_target = Duration::from_secs_f64(199.0 * 0.25);
+        assert!(
+            seeks[0].abs_diff(quarter_target) < Duration::from_millis(5),
+            "press at a quarter seeks to {seeks:?}, expected {quarter_target:?}"
+        );
+
+        // Dragging to three quarters keeps the button down: the seek follows the pointer and
+        // the fill is repainted at the dragged position instead of the clock.
+        let three_quarters = egui::pos2(track.left() + track.width() * 0.75, track.center().y);
+        let (dragged, seeks, _) = music_progress_frame(
+            &context,
+            elapsed,
+            Some(duration),
+            Some(false),
+            vec![Event::PointerMoved(three_quarters)],
+        );
+        assert_eq!(seeks.len(), 1, "the move frame emits exactly one seek");
+        let drag_target = Duration::from_secs_f64(199.0 * 0.75);
+        assert!(
+            seeks[0].abs_diff(drag_target) < Duration::from_millis(5),
+            "drag to three quarters seeks to {seeks:?}, expected {drag_target:?}"
+        );
+        let dragged_fill = music_progress_fill_rect(&dragged).expect("played fill painted");
+        let drag_expected = track.width() * 0.75;
+        assert!(
+            (dragged_fill.width() - drag_expected).abs() < 1.0,
+            "dragged fill spans {dragged_fill:?} of track {track:?}"
+        );
+    }
+
+    #[test]
+    fn music_transport_requests_repaint_only_while_playback_is_live() {
+        use kattri_client_core::controls::TRANSPORT_REPAINT_DELAY;
+        let context = egui::Context::default();
+        let duration = Some(Duration::from_secs(200));
+        for paused in [Some(false), None] {
+            let (_, _, repaint) = music_progress_frame(
+                &context,
+                Duration::from_secs(10),
+                duration,
+                paused,
+                vec![],
+            );
+            assert_eq!(
+                repaint,
+                Some(TRANSPORT_REPAINT_DELAY),
+                "pause state {paused:?} keeps the elapsed label moving"
+            );
+        }
+        let (_, _, repaint) = music_progress_frame(
+            &context,
+            Duration::from_secs(10),
+            duration,
+            Some(true),
+            vec![],
+        );
+        assert_eq!(repaint, None, "paused playback needs no repaints");
     }
 }
 
