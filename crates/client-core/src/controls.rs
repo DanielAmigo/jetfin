@@ -35,6 +35,19 @@ pub fn seek_target(
     Some(target.min(upper_bound))
 }
 
+/// Render a playback position or duration as `m:ss`, or `h:mm:ss` above one hour.
+pub fn format_time(time: Duration) -> String {
+    let total_seconds = time.as_secs();
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds % 3600) / 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 /// Supported playback speed choices, in ascending order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -186,11 +199,21 @@ impl Default for OsdVisibility {
     }
 }
 
+/// Delay before a playing transport asks for the next repaint, so the elapsed-time label keeps
+/// moving without a full frame rate. Paused playback needs no repaints.
+pub const TRANSPORT_REPAINT_DELAY: Duration = Duration::from_millis(500);
+
+/// When a transport bar showing live playback state should repaint next. An unknown pause state
+/// is treated as playing; explicit pause stops the periodic repaints.
+pub fn transport_repaint_after(paused: Option<bool>) -> Option<Duration> {
+    (paused != Some(true)).then_some(TRANSPORT_REPAINT_DELAY)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        OsdVisibility, PlaybackSpeed, SPEED_STEP_LADDER, SeekRequest, seek_target,
-        step_playback_rate,
+        OsdVisibility, PlaybackSpeed, SPEED_STEP_LADDER, SeekRequest, format_time, seek_target,
+        step_playback_rate, transport_repaint_after,
     };
     use std::time::Duration;
 
@@ -350,5 +373,22 @@ mod tests {
         assert_eq!(osd.time_until_hidden(Duration::from_millis(12_500)), None);
         osd.set_paused(false);
         assert_eq!(osd.time_until_hidden(Duration::from_secs(13)), None);
+    }
+
+    #[test]
+    fn format_time_pads_seconds_and_switches_to_hours_above_one_hour() {
+        assert_eq!(format_time(Duration::ZERO), "0:00");
+        assert_eq!(format_time(Duration::from_secs(9)), "0:09");
+        assert_eq!(format_time(Duration::from_secs(65)), "1:05");
+        assert_eq!(format_time(Duration::from_secs(3661)), "1:01:01");
+    }
+
+    #[test]
+    fn transport_repaints_while_playing_and_stops_when_paused() {
+        let delay = Some(Duration::from_millis(500));
+        // Unknown pause state behaves like playing so the label never freezes.
+        assert_eq!(transport_repaint_after(None), delay);
+        assert_eq!(transport_repaint_after(Some(false)), delay);
+        assert_eq!(transport_repaint_after(Some(true)), None);
     }
 }

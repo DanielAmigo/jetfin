@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use egui::accesskit::{Action, ActionData};
 use egui::{Color32, RichText, Role, Sense, WidgetInfo};
-use kattri_client_core::controls::PlaybackSpeed;
+use kattri_client_core::controls::{PlaybackSpeed, format_time};
 use kattri_client_core::segments::{
     SegmentError, SegmentKind, SegmentSkipper, SkipDecision, SkipSettings,
 };
@@ -3047,18 +3047,6 @@ fn estimated_finish_time(elapsed: Duration, total: Duration, speed: f64) -> Opti
         .checked_add(jiff::Span::new().seconds(seconds as i64))
         .ok()?;
     Some(format!("Ends {}", finish.strftime("%-I:%M %p")))
-}
-
-fn format_time(time: Duration) -> String {
-    let total_seconds = time.as_secs();
-    let hours = total_seconds / 3600;
-    let minutes = (total_seconds % 3600) / 60;
-    let seconds = total_seconds % 60;
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
 }
 
 fn transport_icon(paused: Option<bool>) -> (OsdIcon, &'static str) {
