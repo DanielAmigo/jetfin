@@ -401,6 +401,9 @@ pub const MUSIC_TRANSPORT_PAUSE: &str = "music.transport.pause";
 pub const MUSIC_TRANSPORT_NEXT: &str = "music.transport.next";
 pub const MUSIC_TRANSPORT_STOP: &str = "music.transport.stop";
 pub const MUSIC_TRANSPORT_SEEK: &str = "music.transport.seek";
+pub const MUSIC_TRANSPORT_VOLUME: &str = "music.transport.volume";
+pub const MUSIC_TRANSPORT_MUTE: &str = "music.transport.mute";
+pub const MUSIC_TRANSPORT_UNMUTE: &str = "music.transport.unmute";
 pub const PHOTOS_BUTTON_PREVIOUS_PAGE: &str = "photos.button.previous_page";
 pub const PHOTOS_BUTTON_NEXT_PAGE: &str = "photos.button.next_page";
 pub const PHOTOS_STATUS_LOADING: &str = "photos.status.loading";
@@ -1539,6 +1542,9 @@ pub const ALL: &[&str] = &[
     MUSIC_TRANSPORT_NEXT,
     MUSIC_TRANSPORT_STOP,
     MUSIC_TRANSPORT_SEEK,
+    MUSIC_TRANSPORT_VOLUME,
+    MUSIC_TRANSPORT_MUTE,
+    MUSIC_TRANSPORT_UNMUTE,
     PHOTOS_BUTTON_PREVIOUS_PAGE,
     PHOTOS_BUTTON_NEXT_PAGE,
     PHOTOS_STATUS_LOADING,
