@@ -34,6 +34,7 @@ device-id
 /reports/
 /rust-client/
 **/*.md
+!/AGENTS.md
 !/packaging/*/LICENSE.md
 !/packaging/*/libmpv-licenses/LICENSE.md
 !/packaging/android-tv/README.md
