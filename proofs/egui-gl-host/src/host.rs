@@ -2028,6 +2028,9 @@ impl<'session> GlHost<'session> {
                         elapsed: controls_position,
                         duration: controls_duration,
                         paused: controls_paused,
+                        volume_percent,
+                        volume_max_percent,
+                        muted,
                     },
                 );
             }
@@ -3392,6 +3395,9 @@ struct MusicTransport<'a> {
     elapsed: Duration,
     duration: Option<Duration>,
     paused: Option<bool>,
+    volume_percent: Option<f64>,
+    volume_max_percent: u32,
+    muted: Option<bool>,
 }
 
 fn show_music_transport(
@@ -3445,7 +3451,64 @@ fn show_music_transport(
             ) {
                 ui.ctx().request_repaint_after(repaint_after);
             }
+            // Both callbacks need `mpv` mutably, so collect them and apply them after the row
+            // returns instead of borrowing `mpv` twice at once.
+            let mut volumes = Vec::new();
+            let mut mute_toggles = 0;
+            music_transport_volume(
+                ui,
+                transport.volume_percent,
+                transport.volume_max_percent,
+                transport.muted,
+                |percent| volumes.push(percent),
+                || mute_toggles += 1,
+            );
+            for percent in volumes {
+                mpv.set_volume_percent(percent, transport.volume_max_percent);
+            }
+            for _ in 0..mute_toggles {
+                mpv.toggle_mute();
+            }
         });
+}
+
+/// The volume row of the music transport bar: a mute button and a native slider. The slider's
+/// range is `0..=effective_max(volume_max_percent.max(1))` and its initial value is
+/// `observed_volume_percent(volume_percent)` clamped to that range. Arrow keys on the focused
+/// slider adjust the volume only; they never seek. Returns `(mute, slider)` responses.
+fn music_transport_volume(
+    ui: &mut egui::Ui,
+    volume_percent: Option<f64>,
+    volume_max_percent: u32,
+    muted: Option<bool>,
+    mut set_volume: impl FnMut(u32),
+    mut toggle_mute: impl FnMut(),
+) -> (egui::Response, egui::Response) {
+    ui.horizontal(|ui| {
+        let mute_label = if muted == Some(true) {
+            ui_text(ids::MUSIC_TRANSPORT_UNMUTE)
+        } else {
+            ui_text(ids::MUSIC_TRANSPORT_MUTE)
+        };
+        let mute_response = player_controls::overlay_button(ui, mute_label, false);
+        if mute_response.clicked() {
+            toggle_mute();
+        }
+        let max = f64::from(volume::effective_max(volume_max_percent.max(1)));
+        let mut value = f64::from(observed_volume_percent(volume_percent)).clamp(0.0, max);
+        let slider_response = ui.add(
+            egui::Slider::new(&mut value, 0.0..=max)
+                .show_value(false)
+                .clamping(egui::SliderClamping::Always),
+        );
+        let volume_label = ui_text(ids::MUSIC_TRANSPORT_VOLUME);
+        slider_response.widget_info(|| egui::WidgetInfo::slider(true, value, volume_label));
+        if slider_response.changed() {
+            set_volume(value.round() as u32);
+        }
+        (mute_response, slider_response)
+    })
+    .inner
 }
 
 /// Height of the music transport seek row, in points: enough to click accurately, slim enough
