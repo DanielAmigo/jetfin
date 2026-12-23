@@ -3451,22 +3451,22 @@ fn show_music_transport(
             ) {
                 ui.ctx().request_repaint_after(repaint_after);
             }
-            // Both callbacks need `mpv` mutably, so collect them and apply them after the row
-            // returns instead of borrowing `mpv` twice at once.
-            let mut volumes = Vec::new();
-            let mut mute_toggles = 0;
+            // Both callbacks need `mpv` mutably, so record them and apply them after the row
+            // returns instead of borrowing `mpv` twice at once. Each fires at most once per frame.
+            let mut volume = None;
+            let mut mute_toggle = false;
             music_transport_volume(
                 ui,
                 transport.volume_percent,
                 transport.volume_max_percent,
                 transport.muted,
-                |percent| volumes.push(percent),
-                || mute_toggles += 1,
+                |percent| volume = Some(percent),
+                || mute_toggle = true,
             );
-            for percent in volumes {
+            if let Some(percent) = volume {
                 mpv.set_volume_percent(percent, transport.volume_max_percent);
             }
-            for _ in 0..mute_toggles {
+            if mute_toggle {
                 mpv.toggle_mute();
             }
         });
@@ -3495,7 +3495,10 @@ fn music_transport_volume(
             toggle_mute();
         }
         let max = f64::from(volume::effective_max(volume_max_percent.max(1)));
-        let mut value = f64::from(observed_volume_percent(volume_percent)).clamp(0.0, max);
+        let mut value = f64::from(volume::clamp_volume(
+            observed_volume_percent(volume_percent),
+            volume_max_percent.max(1),
+        ));
         let slider_response = ui.add(
             egui::Slider::new(&mut value, 0.0..=max)
                 .show_value(false)
