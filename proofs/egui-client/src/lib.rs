@@ -50,3 +50,9 @@ pub use worker::{DownloadedSubtitle, PreparedPlayback};
 pub fn search_subtitles_label() -> &'static str {
     ui::ui_text(kattri_i18n::ids::ITEM_MENU_SEARCH_SUBTITLES)
 }
+
+/// Catalog text for a message id, for host-side chrome (e.g. the music transport bar).
+/// Uses the same active catalog the UI renders from; falls back to en-US.
+pub fn ui_text(id: &str) -> &'static str {
+    ui::ui_text(id)
+}

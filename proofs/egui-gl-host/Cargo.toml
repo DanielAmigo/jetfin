@@ -24,6 +24,7 @@ glutin = "=0.32.3"
 glutin-winit = "=0.5.0"
 jellyfin-api = { path = "../../crates/jellyfin-api" }
 jellyfin-egui-client = { path = "../egui-client" }
+kattri-i18n = { path = "../../crates/kattri-i18n" }
 kattri-client-core = { path = "../../crates/client-core" }
 kattri-logging = { path = "../../crates/kattri-logging" }
 kattri-platform = { path = "../../crates/kattri-platform" }

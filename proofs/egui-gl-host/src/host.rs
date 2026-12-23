@@ -23,7 +23,9 @@ use glutin::display::{Display, DisplayApiPreference, GetGlDisplay, GlDisplay};
 use glutin::prelude::GlSurface;
 use glutin::surface::{SwapInterval, WindowSurface};
 use jellyfin_egui_client::BurnInReplacementEnd;
-use jellyfin_egui_client::{KattriApp, Palette, RestartRequest, RuntimeAbout, active_palette};
+use jellyfin_egui_client::{
+    KattriApp, Palette, RestartRequest, RuntimeAbout, active_palette, ui_text,
+};
 use kattri_client_core::PlaybackPhase;
 use kattri_client_core::controls::{OsdVisibility, PlaybackSpeed};
 use kattri_client_core::deep_link::DeepLinkIntent;
@@ -35,6 +37,7 @@ use kattri_client_core::screenshot::{
 };
 use kattri_client_core::volume;
 use kattri_client_core::window_state::{MonitorInfo, SavedWindow};
+use kattri_i18n::ids;
 use kattri_platform::media_controls::MediaControlEvent;
 use kattri_platform::{PowerGuard, PowerInhibitor, PowerStatus, default_power_inhibitor};
 use kattri_plugins::discord::{IpcTransport, PresenceBinding};
@@ -3396,25 +3399,28 @@ fn show_music_transport(
         )
         .show(root, |ui| {
             ui.horizontal(|ui| {
-                if player_controls::overlay_button(ui, "Previous track", false).clicked()
+                let previous = ui_text(ids::MUSIC_TRANSPORT_PREVIOUS);
+                if player_controls::overlay_button(ui, previous, false).clicked()
                     && app.on_music_previous(item_id, elapsed)
                 {
                     mpv.seek_absolute(Duration::ZERO);
                 }
                 let label = if paused == Some(true) {
-                    "Play"
+                    ui_text(ids::MUSIC_TRANSPORT_PLAY)
                 } else {
-                    "Pause"
+                    ui_text(ids::MUSIC_TRANSPORT_PAUSE)
                 };
                 if player_controls::overlay_button_styled(ui, label, true, paused.is_some(), 1.0)
                     .clicked()
                 {
                     mpv.toggle_paused();
                 }
-                if player_controls::overlay_button(ui, "Next track", false).clicked() {
+                let next = ui_text(ids::MUSIC_TRANSPORT_NEXT);
+                if player_controls::overlay_button(ui, next, false).clicked() {
                     app.on_music_next(item_id);
                 }
-                if player_controls::overlay_button(ui, "Stop", false).clicked() {
+                let stop = ui_text(ids::MUSIC_TRANSPORT_STOP);
+                if player_controls::overlay_button(ui, stop, false).clicked() {
                     mpv.stop_playback();
                 }
                 ui.add(egui::Label::new(egui::RichText::new(title).color(palette.text)).truncate());

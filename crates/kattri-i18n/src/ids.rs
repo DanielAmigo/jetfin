@@ -395,6 +395,11 @@ pub const MUSIC_QUEUE_ACTION_PLAY_NOW_TITLE: &str = "music.queue.action.play_now
 pub const MUSIC_QUEUE_ACTION_PLAY_NEXT_TITLE: &str = "music.queue.action.play_next_title";
 pub const MUSIC_QUEUE_ACTION_ADD_TITLE: &str = "music.queue.action.add_title";
 pub const MUSIC_QUEUE_ACTION_REMOVE_TITLE: &str = "music.queue.action.remove_title";
+pub const MUSIC_TRANSPORT_PREVIOUS: &str = "music.transport.previous";
+pub const MUSIC_TRANSPORT_PLAY: &str = "music.transport.play";
+pub const MUSIC_TRANSPORT_PAUSE: &str = "music.transport.pause";
+pub const MUSIC_TRANSPORT_NEXT: &str = "music.transport.next";
+pub const MUSIC_TRANSPORT_STOP: &str = "music.transport.stop";
 pub const PHOTOS_BUTTON_PREVIOUS_PAGE: &str = "photos.button.previous_page";
 pub const PHOTOS_BUTTON_NEXT_PAGE: &str = "photos.button.next_page";
 pub const PHOTOS_STATUS_LOADING: &str = "photos.status.loading";
@@ -1527,6 +1532,11 @@ pub const ALL: &[&str] = &[
     MUSIC_QUEUE_ACTION_PLAY_NEXT_TITLE,
     MUSIC_QUEUE_ACTION_ADD_TITLE,
     MUSIC_QUEUE_ACTION_REMOVE_TITLE,
+    MUSIC_TRANSPORT_PREVIOUS,
+    MUSIC_TRANSPORT_PLAY,
+    MUSIC_TRANSPORT_PAUSE,
+    MUSIC_TRANSPORT_NEXT,
+    MUSIC_TRANSPORT_STOP,
     PHOTOS_BUTTON_PREVIOUS_PAGE,
     PHOTOS_BUTTON_NEXT_PAGE,
     PHOTOS_STATUS_LOADING,
