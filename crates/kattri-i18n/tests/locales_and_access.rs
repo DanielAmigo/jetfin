@@ -120,7 +120,7 @@ fn german_stub_ids_all_exist_in_english() {
     // The German pilot set covers release notifications, connect/browse, media-kind,
     // accessible-name, refresh-switch and music-transport strings; all remaining
     // catalog ids fall back to English.
-    assert_eq!(de.len(), 65);
+    assert_eq!(de.len(), 68);
     let en = en();
     for id in de.ids() {
         assert!(en.get(id).is_some(), "stub key {id} is not in en-US");
