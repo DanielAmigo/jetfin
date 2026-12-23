@@ -5679,7 +5679,8 @@ mod tests {
         PresentThrottle, TheaterEscapeAction, active_palette, app_modifier_wheel_events,
         append_gamepad_navigation_events, clear_color, cursor_should_hide, duration_from_seconds,
         fit_video_aspect_rect, frame_fingerprint, has_user_activity, host_shortcut_action,
-        label_video_surface, music_transport_progress, native_window_theme,
+        label_video_surface, music_transport_progress, music_transport_volume,
+        native_window_theme,
         observed_volume_percent, pip_placement_from_setting, playback_shortcuts_enabled,
         player_surface_active, player_surface_active_with_quality, remembered_pip_placement,
         should_resume_saved_sign_in, should_use_theater_view, subtitle_toggle_toast,
@@ -7062,6 +7063,45 @@ mod tests {
         }
     }
 
+    /// Runs one headless frame of the music transport volume row, collecting every volume the
+    /// slider emits, how many mute toggles the button requests, and the mute/slider rects.
+    fn music_volume_frame(
+        context: &egui::Context,
+        volume_percent: Option<f64>,
+        volume_max_percent: u32,
+        muted: Option<bool>,
+        events: Vec<Event>,
+    ) -> (egui::FullOutput, Vec<u32>, u32, egui::Rect, egui::Rect) {
+        let mut volumes = Vec::new();
+        let mut mute_count = 0;
+        let mut mute_rect = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::ZERO);
+        let mut slider_rect = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::ZERO);
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 1000.0),
+                )),
+                events,
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                let (mute_response, slider_response) = music_transport_volume(
+                    ui,
+                    volume_percent,
+                    volume_max_percent,
+                    muted,
+                    |percent| volumes.push(percent),
+                    || mute_count += 1,
+                );
+                mute_rect = mute_response.rect;
+                slider_rect = slider_response.rect;
+            },
+        );
+        output.textures_delta.clear();
+        (output, volumes, mute_count, mute_rect, slider_rect)
+    }
+
     /// Every painted rectangle as `(rect, fill)`, recursing through nested shape groups.
     fn music_progress_rects(output: &egui::FullOutput) -> Vec<(egui::Rect, egui::Color32)> {
         fn collect(shapes: &[egui::Shape], out: &mut Vec<(egui::Rect, egui::Color32)>) {
@@ -7286,6 +7326,151 @@ mod tests {
             vec![],
         );
         assert_eq!(repaint, None, "paused playback needs no repaints");
+    }
+
+    #[test]
+    fn music_transport_volume_click_emits_a_volume() {
+        let context = egui::Context::default();
+        let (_, _, _, _, slider) = music_volume_frame(
+            &context,
+            Some(100.0),
+            200,
+            None,
+            vec![],
+        );
+        let quarter_three = egui::pos2(
+            slider.left() + slider.width() * 0.75,
+            slider.center().y,
+        );
+        let (_, volumes, mute_count, _, _) = music_volume_frame(
+            &context,
+            Some(100.0),
+            200,
+            None,
+            vec![pointer_button(quarter_three, true)],
+        );
+        assert!(!volumes.is_empty(), "clicking the slider emits a volume");
+        assert!(
+            (130u32..=170).contains(volumes.last().unwrap()),
+            "click at three quarters emits {volumes:?}, expected near 150"
+        );
+        assert!(volumes.iter().all(|volume| *volume <= 200), "emitted volumes stay within max");
+        assert_eq!(mute_count, 0, "slider click does not toggle mute");
+    }
+
+    #[test]
+    fn music_transport_mute_click_emits_no_volume_and_toggles_once() {
+        let context = egui::Context::default();
+        let (output, _, _, mute, _) = music_volume_frame(&context, Some(100.0), 200, Some(true), vec![]);
+        assert!(
+            music_has_text(&output, "Unmute"),
+            "muted transport offers Unmute"
+        );
+        let (_, volumes, mute_count, _, _) = music_volume_frame(
+            &context,
+            Some(100.0),
+            200,
+            Some(true),
+            vec![pointer_button(mute.center(), true)],
+        );
+        assert_eq!(mute_count, 0, "mute fires on release, not press");
+        assert!(volumes.is_empty(), "pressing mute emits no volume");
+        let (_, volumes, mute_count, _, _) = music_volume_frame(
+            &context,
+            Some(100.0),
+            200,
+            Some(true),
+            vec![pointer_button(mute.center(), false)],
+        );
+        assert_eq!(mute_count, 1, "release toggles mute exactly once");
+        assert!(volumes.is_empty(), "mute preserves volume: no volume emitted");
+    }
+
+    #[test]
+    fn music_transport_volume_arrows_adjust_volume_without_seeking() {
+        let context = egui::Context::default();
+        let key = |key| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        // A click does not focus a slider in egui; Tab navigation does. The first Tab
+        // focuses the mute button, the second Tab moves focus to the slider.
+        let (_, _, _, _, _) =
+            music_volume_frame(&context, Some(100.0), 200, None, vec![key(Key::Tab)]);
+        let (_, _, _, _, _) =
+            music_volume_frame(&context, Some(100.0), 200, None, vec![key(Key::Tab)]);
+        let (_, right_volumes, mute_count, _, _) = music_volume_frame(
+            &context,
+            Some(100.0),
+            200,
+            None,
+            vec![key(Key::ArrowRight)],
+        );
+        assert!(!right_volumes.is_empty(), "ArrowRight on the focused slider adjusts volume");
+        let after_right = *right_volumes.last().unwrap();
+        assert!(after_right > 100, "ArrowRight raises volume 100 -> {after_right}");
+        assert!(after_right <= 200, "arrow volume stays within max");
+        assert_eq!(mute_count, 0, "arrow keys do not toggle mute");
+        let (_, left_volumes, _, _, _) = music_volume_frame(
+            &context,
+            Some(f64::from(after_right)),
+            200,
+            None,
+            vec![key(Key::ArrowLeft)],
+        );
+        assert!(!left_volumes.is_empty(), "ArrowLeft on the focused slider adjusts volume");
+        assert!(
+            *left_volumes.last().unwrap() < after_right,
+            "ArrowLeft lowers volume {after_right} -> {}",
+            left_volumes.last().unwrap()
+        );
+    }
+
+    #[test]
+    fn music_transport_volume_max_scales_and_clamps() {
+        let context = egui::Context::default();
+        let (_, _, _, _, slider) = music_volume_frame(&context, Some(100.0), 200, None, vec![]);
+        // Observed 250 with a max of 200: the centre of a 0..=200 slider is 100, not the
+        // 125 a 0..=250 slider would give, so the emitted value proves the range is 200.
+        let (_, centre_volumes, _, _, _) = music_volume_frame(
+            &context,
+            Some(250.0),
+            200,
+            None,
+            vec![pointer_button(slider.center(), true)],
+        );
+        assert!(!centre_volumes.is_empty(), "centre click emits a volume");
+        assert!(
+            centre_volumes.iter().all(|volume| *volume <= 200),
+            "observed 250 with max 200 never emits above 200: {centre_volumes:?}"
+        );
+        assert!(
+            (90u32..=110).contains(centre_volumes.last().unwrap()),
+            "centre of 0..=200 emits {centre_volumes:?}, expected near 100"
+        );
+        let right = egui::pos2(slider.right() - 1.0, slider.center().y);
+        let (_, right_volumes, _, _, _) =
+            music_volume_frame(&context, Some(100.0), 200, None, vec![pointer_button(right, true)]);
+        assert!(!right_volumes.is_empty(), "right-end click emits a volume");
+        assert!(
+            right_volumes.iter().all(|volume| *volume <= 200),
+            "right-end click stays within max: {right_volumes:?}"
+        );
+        assert!(
+            *right_volumes.last().unwrap() >= 190,
+            "right-end click reaches near the 200 max: {right_volumes:?}"
+        );
+        let left = egui::pos2(slider.left() + 1.0, slider.center().y);
+        let (_, left_volumes, _, _, _) =
+            music_volume_frame(&context, Some(100.0), 200, None, vec![pointer_button(left, true)]);
+        assert!(!left_volumes.is_empty(), "left-end click emits a volume");
+        assert!(
+            *left_volumes.last().unwrap() <= 10,
+            "left-end click drops to near zero: {left_volumes:?}"
+        );
     }
 }
 
