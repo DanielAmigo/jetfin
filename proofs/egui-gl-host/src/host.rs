@@ -2022,11 +2022,13 @@ impl<'session> GlHost<'session> {
                     root,
                     mpv,
                     kattri_app,
-                    item_id,
-                    playing_title.as_deref().unwrap_or("Music"),
-                    controls_position,
-                    controls_duration,
-                    controls_paused,
+                    &MusicTransport {
+                        item_id,
+                        title: playing_title.as_deref().unwrap_or("Music"),
+                        elapsed: controls_position,
+                        duration: controls_duration,
+                        paused: controls_paused,
+                    },
                 );
             }
             if status_bar_visible(
@@ -3383,15 +3385,20 @@ struct OsdState<'a> {
     toast: Option<&'a str>,
 }
 
+/// Everything the music transport bar needs for one frame.
+struct MusicTransport<'a> {
+    item_id: &'a str,
+    title: &'a str,
+    elapsed: Duration,
+    duration: Option<Duration>,
+    paused: Option<bool>,
+}
+
 fn show_music_transport(
     root: &mut egui::Ui,
     mpv: &mut MpvHost<'_>,
     app: &mut KattriApp,
-    item_id: &str,
-    title: &str,
-    elapsed: Duration,
-    duration: Option<Duration>,
-    paused: Option<bool>,
+    transport: &MusicTransport<'_>,
 ) {
     let palette = active_palette();
     egui::Panel::bottom("music_transport")
@@ -3405,35 +3412,35 @@ fn show_music_transport(
             ui.horizontal(|ui| {
                 let previous = ui_text(ids::MUSIC_TRANSPORT_PREVIOUS);
                 if player_controls::overlay_button(ui, previous, false).clicked()
-                    && app.on_music_previous(item_id, elapsed)
+                    && app.on_music_previous(transport.item_id, transport.elapsed)
                 {
                     mpv.seek_absolute(Duration::ZERO);
                 }
-                let label = if paused == Some(true) {
+                let label = if transport.paused == Some(true) {
                     ui_text(ids::MUSIC_TRANSPORT_PLAY)
                 } else {
                     ui_text(ids::MUSIC_TRANSPORT_PAUSE)
                 };
-                if player_controls::overlay_button_styled(ui, label, true, paused.is_some(), 1.0)
+                if player_controls::overlay_button_styled(ui, label, true, transport.paused.is_some(), 1.0)
                     .clicked()
                 {
                     mpv.toggle_paused();
                 }
                 let next = ui_text(ids::MUSIC_TRANSPORT_NEXT);
                 if player_controls::overlay_button(ui, next, false).clicked() {
-                    app.on_music_next(item_id);
+                    app.on_music_next(transport.item_id);
                 }
                 let stop = ui_text(ids::MUSIC_TRANSPORT_STOP);
                 if player_controls::overlay_button(ui, stop, false).clicked() {
                     mpv.stop_playback();
                 }
-                ui.add(egui::Label::new(egui::RichText::new(title).color(palette.text)).truncate());
+                ui.add(egui::Label::new(egui::RichText::new(transport.title).color(palette.text)).truncate());
             });
             if let Some(repaint_after) = music_transport_progress(
                 ui,
-                elapsed,
-                duration,
-                paused,
+                transport.elapsed,
+                transport.duration,
+                transport.paused,
                 |target| mpv.seek_absolute(target),
             ) {
                 ui.ctx().request_repaint_after(repaint_after);
